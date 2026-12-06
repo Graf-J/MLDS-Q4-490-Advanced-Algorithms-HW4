@@ -9,9 +9,21 @@ git clone https://github.com/Graf-J/MLDS-Q4-490-Advanced-Algorithms-HW4.git
 cd MLDS-Q4-490-Advanced-Algorithms-HW4
 uv sync                      # Python 3.14, PyTorch (CUDA 13.0 wheels; falls back to CPU), numpy, scipy, matplotlib,
                              # jupyter, bayesian-optimization (Part 2 only), scikit-learn (F1 test oracle + GP inside bayes_opt)
-# put train_data.npy and test_data.npy (Canvas, same files as assignment 3) into data/
+mkdir data                   # then copy the two data files into it (see "Data" below)
 uv run jupyter lab
 ```
+
+### Data (not in the repository)
+
+The dataset (about 110 MB) is course material and is therefore not committed (`data/` is in `.gitignore`). Download it from Canvas. These are the **same files as in assignment 3** (Federated EMNIST, 62 classes, 100 clients), not the `train_X.npy`/`train_y.npy` files named in the assignment PDF. Place them like this:
+
+```text
+data/
+├── train_data.npy    # 100 clients, used for the 80/20 train/val split
+└── test_data.npy     # test set, used once per part for the final model
+```
+
+The code keeps only the digits (labels 0 to 9) and does the 80/20 split itself (`src/automl/data.py`), so no preprocessing is needed. With these exact files, the training cache in `checkpoints/` is reused, so both notebooks run in a few minutes. The cache file name contains a fingerprint of the training code, the protocol and the split (the validation indices). If any of them changes, a new cache is started and everything is retrained (about 1 hour on a GPU, considerably longer on a CPU). The data files are still needed with the cache: the notebooks load them for the data checks and for the objective tests (T8), which always train a few short models.
 
 ## How to run
 
