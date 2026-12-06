@@ -1,0 +1,83 @@
+\Needspace{12\baselineskip}
+\section{Part 2: Bayesian Optimization}
+\label{sec:bo}
+
+\subsection{Method}
+We use the \texttt{bayesian-optimization} package (v3.4) with \emph{the same black box as the GA}: $f(B,a)$, the 3-seed val macro-F1 at convergence, with the same training cache.
+\begin{itemize}
+  \item \textbf{Search space.} $x=\log_2 B\in[4,10]$ is continuous and mapped to $B=\mathrm{round}(2^x)$, so every integer $B$ is reachable. The activation is a \emph{categorical} parameter: the package one-hot encodes it, and its kernel maps a relaxed one-hot to the argmax.
+  \item \textbf{Surrogate.} A Gaussian process with a Mat\'ern-5/2 kernel and normalised $y$. The package default assumes \emph{noise-free} observations ($\alpha=10^{-6}$), but $f$ has a noise SD of 0.0015, so we add a \texttt{WhiteKernel} whose level is fitted by marginal likelihood.
+  \item \textbf{Acquisition and budget.} UCB $\mu+\kappa\sigma$ with the default $\kappa=2.576$ (B4). There are 8 random initial points and 39 BO steps. The 47 calls equal the GA's 47 distinct configurations, so both methods have the same budget. Repeated proposals are allowed and cost nothing (cache).
+\end{itemize}
+
+\subsection{Results}
+\textbf{Progress output} of the package (\texttt{verbose=2}), stored with the run. The first 8 rows are the random design; bold rows are a new best (the package prints them in magenta). At calls 12 and 14 the package also warned \emph{``Data point is not unique''}, because those proposals repeated $B=16$.
+
+\noindent\input{sections/03_progress}
+
+\textbf{Selected hyperparameters} (best observed): \textbf{ReLU, $B=18$} ($\log_2B=4.150$, call 36), val F1 0.9683.
+\begin{itemize}
+  \item In the BO phase, 56\,\% of the proposals are ReLU, 41 of the 47 calls are distinct configurations, and training took 66 min (GA: 64 min).
+  \item Retrained on train+val for 25 epochs, the model reaches a \textbf{test macro-F1 of 0.9747} (accuracy 0.9752; the test set was accessed once).
+  \item The observed 0.9683 lies 1.2 SD \emph{above} the grid optimum, a \emph{winner's curse}: the maximum over 41 noisy values is biased upwards. A GP with the measured noise level shrinks it to $\mu=0.9663\pm0.0007$ at $B=17$ (B7d), matching the grid (0.9665 at $B=16$).
+\end{itemize}
+
+\textbf{BO cannot learn the noise level from its own samples (B6b, c).} BO clusters its samples near the incumbent, where ``noise'' and ``short length scale'' explain the data equally well, and our noise is \emph{frozen} per configuration: a repeated proposal returns the identical value, which looks like zero noise. The fitted noise is biased low; a random design recovers it. On the real run, too, the fitted noise sits at its lower bound and the GP interpolates (Figure~\ref{fig:belief}, middle row). The \emph{search} was not hurt: B7a--c pass. But BO's own posterior is overconfident, so we use the measured noise (Part 1, T9) for the post-hoc posterior. Using it \emph{during} the search is future work.
+
+\begin{figure}[!htbp]
+  \centering
+  \begin{subfigure}[t]{0.495\textwidth}\includegraphics[width=\textwidth]{p2_ga_vs_bo}\end{subfigure}\hfill
+  \begin{subfigure}[t]{0.495\textwidth}\includegraphics[width=\textwidth]{p2_final_train}\end{subfigure}
+  \caption{\textbf{Left:} best val F1 so far against the number of distinct configurations trained, GA vs.\ BO on the real objective (grey band: within 2 SD of the grid optimum). \textbf{Right:} training F1 (train+val) per epoch of the final BO model, with the test F1 (inset: zoom).}
+  \label{fig:bo}
+\end{figure}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.86\textwidth]{p2_belief}
+  \caption{\textbf{Non-standard plot: what the surrogate believes.} Columns are activations. In each panel: the GP mean $\pm2\sigma$ over $\log_2B$, BO's observations (dots), the next proposal (star) and the ground-truth grid, which BO never saw (crosses). \textbf{Top:} after the random design, UCB proposes the ReLU boundary $B=16$, the true optimum. \textbf{Middle:} BO's own GP at the end. Its noise has collapsed, so it interpolates every observation: the bands pinch to zero at the dots and the mean wiggles. \textbf{Bottom:} the same data with the noise fixed at the measured SD. The smooth posterior tracks the unseen grid and ranks ReLU first at every $B$.}
+  \label{fig:belief}
+\end{figure}
+
+\Needspace{8\baselineskip}
+\subsection{Edge cases}
+{\small
+\begin{xltabular}{\textwidth}{@{}p{4.6cm}L l@{}}
+  \toprule
+  \textbf{Edge case} & \textbf{Handling} & \textbf{Test} \\
+  \midrule\endhead
+  Continuous suggestion, integer $B$ & $B=\mathrm{round}(2^x)$, clipped to $[16,1024]$; all 1{,}009 integers reachable & B1a, B1d \\
+  Categorical activation in a GP & package one-hot + kernel transform (relaxed one-hot $\to$ argmax) & B1c \\
+  One length scale for $\log_2B$ and the one-hot dimensions & a modelling assumption; calibration checked & B2 \\
+  Repeated proposals (rounding, exploitation) & \texttt{allow\_duplicate\_points}; free cache hits; cost counted in distinct configurations & B9 \\
+  Noisy objective, but the default GP assumes none & fitted \texttt{WhiteKernel}; compared where the truth is known & B6a \\
+  Noise level not identifiable from BO's samples (clustered, frozen noise) & measured noise used for the final posterior & B6b, c, B7d \\
+  Winner's curse: the best \emph{observed} value is optimistic & 3-seed fitness; known-noise posterior mean as a check & B7d \\
+  Optimum at a boundary & UCB probes the boundaries (20\,\% of proposals on a flat landscape); edge optima found & B3c, B5 \\
+  Greedy acquisition gets stuck & default $\kappa=2.576$; $\kappa=0.1$ shown to fail & B4c \\
+  GP fitting warnings (parameter at its bound) & recorded with the run, not hidden (0 on the real run) & NB\,\S4 \\
+  Test-set leakage; final model in an SGD spike & access counter; last 3 epochs on a plateau & F1, F3 \\
+  Fair comparison with the GA & same objective, cache and number of calls; cost = distinct trainings & \S\ref{sec:comparison} \\
+  \bottomrule
+\end{xltabular}}
+
+\subsection{Validation tests}
+NB\,\S2--\S5. Synthetic tests (B3--B6) use the peak landscapes of Part~1 T5 with 30 or 20 seeds, and BO with 50 calls.
+{\small
+\begin{xltabular}{\textwidth}{@{}l p{3.0cm} L c@{}}
+  \toprule
+  & \textbf{Test} & \textbf{Prediction $\rightarrow$ measured} & \\
+  \midrule\endhead
+  B1 & Search space, kernel & ends exact, monotone, 1{,}009 integers reachable; initial design uniform ($p$=0.94) and log-uniform in $B$ (KS $p$=0.44); relaxed one-hot $\equiv$ argmax (corr.\ 1.000); never an invalid proposal & \pass \\
+  B2 & Calibration (LOO on the grid) & 95\,\% intervals cover 90\,\% of the cells ($\ge$80\,\%); RMSE 0.0026 $\le$ 3 SD (0.0045) & \pass \\
+  B3 & Known optimum & first hit after median 11 distinct trainings (GA 21, random 24); pick = optimum in 100\,\% (GA 63\,\%, random 83\,\%); edge and other-activation optima 90--100\,\% & \pass \\
+  B4 & Exploration knob $\kappa$ & $\kappa$ = 0.1 / 2.576 / 10: distinct configurations 12 $<$ 23 $<$ 40, spread 0.06 $<$ 1.02 $<$ 1.53; hit rate 0.50 / 1.00 / 1.00 (greedy UCB gets stuck) & \pass \\
+  B5 & Flat landscape & no activation preferred ($p$=0.70); every sixth of $\log_2B$ gets $\ge$11\,\%; boundaries 20\,\% (uniform 1.7\,\%) & \pass \\
+  B6a & Noise model & regret white 0.0093 $\le$ default 0.0102 & \pass \\
+  B6b & Noise from BO's samples & biased low: 0.0000--0.0102 vs.\ random design 0.0095--0.0128, lower on 5/5 seeds; below $\sigma/3$ on 3 of 5 (true $\sigma$ 0.0120) & \pass \\
+  B6c & Control: random design & space-filling design recovers $\sigma$ within $\times1.5$ (5/5 seeds) & \pass \\
+  B7 & Real run vs.\ grid & ReLU = grid winner; 0.9683 vs.\ 0.9665 ($+$1.2 SD); BO phase 56\,\% ReLU; known-noise posterior: ReLU, $B$=17, $\mu$=0.9663 (0.1 SD from the grid optimum) & \pass \\
+  B8--9 & Reproducibility, budget & same seed: identical run, 0 new trainings; 6 repeated proposals served by the cache & \pass \\
+  F1--3 & Final model & test accessed once; test 0.9747 vs.\ val 0.9683; ends on a plateau & \pass \\
+  \bottomrule
+\end{xltabular}}

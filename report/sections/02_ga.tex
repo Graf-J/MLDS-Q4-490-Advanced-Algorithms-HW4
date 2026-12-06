@@ -1,0 +1,105 @@
+\section{Part 1: Genetic Algorithm}
+\label{sec:ga}
+
+\subsection{Method}
+
+\textbf{Chromosome} (11 loci):
+\begin{itemize}
+  \item One activation allele $a\in\{0,1,2\}$ (ReLU, sigmoid, tanh), followed by 10 bits of $u\in[0,1023]$, decoded as $B=\mathrm{round}(16\cdot64^{u/1023})$.
+  \item On this log scale every bit string is a valid $B$, both ends are reached exactly, and the resolution is finest where $B$ matters.
+\end{itemize}
+
+\textbf{One generation} (pseudo-code in the README):
+\begin{enumerate}
+  \item Draw parents with the \textbf{roulette rule}.
+  \item Recombine them with \textbf{one-point crossover} (cut uniform in $\{1,\dots,10\}$, $p_c=0.9$). The cut $k=1$ swaps the activation against the batch size.
+  \item Mutate: every bit flips with probability $p_m=1/11$, and the activation moves to one of the two \emph{other} activations with the same probability.
+  \item This yields $\lambda=4$ children.
+  \item \textbf{Age-based selection:} the population ages by one, and the $\lambda$ oldest die \emph{regardless of fitness}.
+\end{enumerate}
+Consequences of this design:
+\begin{itemize}
+  \item With $N=12$ and lifespan $L=3$, every individual lives exactly 3 generations, and fitness acts only through the roulette.
+  \item The slots are \emph{windowed}, $w_i=f_i-\min f+0.1(\max f-\min f)$, because F1 scores crowd near 1. Raw roulette would prefer the best over the worst individual by a factor of only 1.09; windowing makes it 11 (T2b).
+  \item The run lasts 15 generations (72 births). Configurations that repeat are memoised, so they are not retrained.
+\end{itemize}
+
+\subsection{Results}
+
+\begin{figure}[!htbp]
+  \centering
+  \begin{subfigure}[t]{0.495\textwidth}\includegraphics[width=\textwidth]{p1_ga_fitness}\end{subfigure}\hfill
+  \begin{subfigure}[t]{0.495\textwidth}\includegraphics[width=\textwidth]{p1_final_train}\end{subfigure}
+  \caption{\textbf{Left:} average and highest fitness (3-seed val macro-F1) per generation; grey band: the population's range; dotted: the grid optimum. \textbf{Right:} training F1 (train+val) per epoch of the final model, with the test F1 (inset: zoom). The drops at epochs 5 and 12 are transient SGD spikes ($\eta=0.3$); the model ends on a plateau (F3).}
+  \label{fig:ga}
+\end{figure}
+
+\textbf{Selected hyperparameters} (best vector of the last generation): \textbf{ReLU, $B=26$}, val F1 $0.9659$, i.e.\ $0.4$ SD below the grid optimum (ReLU, $B=16$, $0.9665$). 83\,\% of the last population is ReLU, and the population mean rose from 0.957 to 0.963 (Figure~\ref{fig:ga}). The GA trained 47 distinct configurations (141 training runs, 64 min of GPU time).
+Retrained on train+val for 45 epochs (the epoch of the best val F1 during tuning), the model reaches a \textbf{test macro-F1 of 0.9754} (accuracy 0.9762). The test set was accessed once.
+
+\textbf{The best of a generation can go down.} Because the selection is age-based and not elitist, the best individual dies after 3 generations. This happens in generation~15, so the best of the last generation (0.9659) is slightly below the best ever found (ReLU, $B=20$, 0.9667).
+
+\textbf{Why the fitness averages 3 seeds.}
+\begin{itemize}
+  \item An ablation with a \emph{single-seed} fitness (same GA, same seed) picks a lone ReLU in a 75\,\%-tanh population, about 2 SD below the optimum, and fails the ground-truth criteria T11a--c (NB\,\S6.1).
+  \item T9 shows the cause: the seed SD (0.0026) is as large as the differences between configurations (the whole grid spans 0.012). With one seed, the roulette selects on noise.
+  \item Averaging 3 seeds divides the noise by $\sqrt3$. A simulation on a replica of the real landscape predicted that this removes 54\,\% of the noise-induced regret (T10e).
+\end{itemize}
+
+\subsection{Edge cases}
+{\small
+\begin{xltabular}{\textwidth}{@{}p{4.6cm}L l@{}}
+  \toprule
+  \textbf{Edge case} & \textbf{Handling} & \textbf{Test} \\
+  \midrule\endhead
+  Data has 62 classes (PDF: digits) & keep labels 0--9 before splitting & D1 \\
+  20 duplicate images; 5 test images also in train & duplicates kept on one side of the split; test set unmodified ($\le$0.5\,\% effect) & D3 \\
+  Test-set leakage & access counter: 0 during tuning, 1 at the end & D4, F1 \\
+  Invalid code \texttt{11} of a 2-bit activation gene & 3-allele gene; binary + repair drifts to ReLU (kept as a control) & T1e, T6 \\
+  $B$ outside $[16,1024]$, non-integer & log map always valid; the objective rejects the rest & T1a, T8d \\
+  Optimum on the boundary ($B$=16/1024) & both ends exactly reachable; moved optima found & T5d \\
+  F1 crowds near 1, so roulette $\approx$ uniform & windowed roulette (raw kept as an ablation) & T2b, T5 \\
+  All fitness equal / zero / NaN & uniform choice; NaN counts as 0 & T2c \\
+  Whole population of the same age & staggered initial ages $0,1,2$ & T4c \\
+  Best individual dies (no elitism) & report the best of the last generation, log the best ever & T4e \\
+  Premature convergence & mutation keeps bit entropy at 0.62 (0.006 without) & T7 \\
+  Fixed epochs unfair to large $B$ & convergence counted in SGD updates & T10d \\
+  NaN loss / collapse (dead ReLUs) & NaN: stop, fitness 0; collapse: chance-level score & T8c \\
+  Seed noise $\approx$ size of the differences & fitness = mean of 3 seeds; noise SD as the tolerance & T9--T11 \\
+  Transient SGD spikes (lr 0.3, small $B$) & fitness = best val F1 over evaluations; final model must end on a plateau & F3 \\
+  No validation data for the final model & train for the number of epochs found in tuning & F2 \\
+  \bottomrule
+\end{xltabular}}
+
+\subsection{Validation tests}
+Each line is one notebook test (NB\,\S3--\S7) with its prediction and the measured result. All 53 checks pass.
+
+{\small
+\begin{xltabular}{\textwidth}{@{}l p{3.0cm} L c@{}}
+  \toprule
+  & \textbf{Test} & \textbf{Prediction $\rightarrow$ measured} & \\
+  \midrule\endhead
+  D1--4 & Data split & only digits; 80/20 stratified (max.\ deviation 0.4 samples per class); 0 images in both train and val; test untouched & \pass \\
+  T1 & Encoding & all 3{,}072 chromosomes valid, both ends reached, $\le$0.38\,\% rounding error for any integer $B$; median $B$ = 128 (log-uniform); activations uniform ($p$=0.21) & \pass \\
+  T2 & Roulette & frequencies = $w_i/\sum w$ over $10^5$ spins ($\chi^2$ $p$=0.52, 0.39); pressure p$_\text{best}$/p$_\text{worst}$: raw 1.09, window 11.0; degenerate inputs $\to$ uniform; scale/shift invariance & \pass \\
+  T3 & Crossover, mutation & children = prefix/suffix, loci conserved; cut uniform on 1..10 ($p$=0.64), no cut in 9.8\,\% (pred.\ 10\,\%); flip rate 0.0999 (pred.\ 0.1) & \pass \\
+  T4 & Age-based selection & $N$ constant; every child lives exactly 3 generations; founders 1/2/3; oldest removed; best removed in 9/30 generations (not elitist) & \pass \\
+  T5 & Known optimum (100 runs) & 21.5\,\% of evaluations near the optimum = 4.0$\times$ prior (uniform selection: 5.7\,\%); mean fitness $+0.031$ vs.\ $+0.001$; edge optima found (75--80\,\%). \emph{Caveat:} best-ever hit rate 0.76, equal to random search & \pass \\
+  T6 & Drift on a flat landscape & allele gene neutral ($p$=0.90, KS $p$=0.42); binary + repair drifts to ReLU 0.401 vs.\ Markov prediction 2/5 $\Rightarrow$ allele gene used & \pass \\
+  T7 & Diversity & $p_m$=0: bit entropy 0.006 (premature convergence); default 0.62 & \pass \\
+  T8 & Objective sanity & own F1 = sklearn; shuffled labels $\to$ 0.106 (chance); NaN input $\to$ flagged, fitness 0; lr 50 $\to$ 0.021; invalid configurations rejected; deterministic & \pass \\
+  T9 & Seed noise & SD of one run 0.0026 $\to$ 0.0015 for the 3-seed mean & -- \\
+  T10 & Ground-truth grid (63 runs) & sigmoid slowest (35k vs.\ 11k updates); ReLU beats sigmoid and tanh at 7/7 batch sizes (4.9 and 4.3 SE); 0\,\% hit the cap; $B$=1024 needs 73$\times$ more epochs & \pass \\
+  T10e & Noise simulation & regret 1 seed 0.0021 $>$ 3 seeds 0.0014 $>$ noise-free 0.0007 & \pass \\
+  T11 & GA vs.\ ground truth & ReLU = best activation; 0.4 SD from the optimum; 83\,\% converged; mean fitness 0.957 $\to$ 0.963 (single-seed ablation: fails a--c) & \pass \\
+  T12 & Reproducibility & same seed: identical history, 0 new trainings; fitness $+0.5$ $\to$ identical trajectory & \pass \\
+  F1--3 & Final model & test accessed once; test 0.9754 vs.\ val 0.9659; ends on a plateau after transient spikes & \pass \\
+  \bottomrule
+\end{xltabular}}
+
+\begin{figure}[!htb]
+  \centering
+  \includegraphics[width=0.84\textwidth]{p1_nonstandard}
+  \caption{\textbf{Non-standard plots.} \textbf{Left:} genealogy. Each individual is a bar from birth to death at the height of its $B$, coloured by activation; grey lines lead to its two roulette parents. All bars have length $L=3$ (age-based selection); the population migrates to ReLU with small batches. \textbf{Right:} allele frequencies per generation. The ReLU share reaches 100\,\% in generation 7. Among the bits, the MSB fixes at 0 ($B<128$) through selection, while some low-order bits fix by drift and hitchhiking, carrying no information.}
+  \label{fig:ga-nonstandard}
+\end{figure}

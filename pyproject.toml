@@ -1,0 +1,36 @@
+[project]
+name = "hw-4"
+version = "0.1.0"
+description = "AutoML: Genetic Algorithm and Bayesian Optimization for hyperparameter tuning on EMNIST digits"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "bayesian-optimization>=3.4.0",
+    "jupyter>=1.1.1",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "scikit-learn>=1.9.1",
+    "scipy>=1.18.1",
+    "torch>=2.9.1",
+    "torchaudio>=2.9.1",
+    "torchvision>=0.24.1",
+    "tqdm>=4.70.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "automl"
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu130" }]
+torchvision = [{ index = "pytorch-cu130" }]
+torchaudio = [{ index = "pytorch-cu130" }]

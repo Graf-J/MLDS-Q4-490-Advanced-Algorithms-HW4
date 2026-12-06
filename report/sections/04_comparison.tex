@@ -1,0 +1,43 @@
+\section{GA vs.\ BO, and three more months}
+\label{sec:comparison}
+
+{\small
+\begin{tabularx}{\textwidth}{@{}p{3.9cm}ccL@{}}
+  \toprule
+  & \textbf{GA} & \textbf{BO} & \textbf{Comment} \\
+  \midrule
+  Selected hyperparameters & ReLU, $B=26$ & ReLU, $B=18$ & both in the grid's best region (ReLU, $B\le32$) \\
+  Val F1 of the pick (3 seeds) & 0.9659 & 0.9683 & differ by 1.6 SD of $f$; BO's value is optimistic (B7d) \\
+  \textbf{Test macro-F1} & \textbf{0.9754} & \textbf{0.9747} & accuracy differs by 1 of 1{,}049 test images \\
+  Calls / distinct trainings & 72 / 47 & 47 / 41 & BO's budget = GA's distinct configurations \\
+  Training time & 64 min & 66 min & sigmoid/large-$B$ runs are the expensive ones \\
+  Within 1 SD of the optimum after & 32 configs. & 5 configs. & BO: a lucky random point (call 5) \\
+  \bottomrule
+\end{tabularx}}\par\smallskip
+
+Both methods land in the same region, and their final models are indistinguishable on the test set. On this flat, noisy landscape, \emph{which} near-optimal point is picked is mostly decided by noise. The real difference is the cost of getting there. On the real problem, BO's early lead partly comes from a lucky random draw. The 30-seed synthetic study B3, however, shows the same ordering systematically: BO finds the optimum after a median of 11 distinct trainings, the GA after 21, random search after 24.
+
+\Needspace{8\baselineskip}\textbf{Pros and cons} (evidence in brackets).
+{\small
+\begin{xltabular}{\textwidth}{@{}p{2.6cm}LL@{}}
+  \toprule
+  & \textbf{Genetic Algorithm} & \textbf{Bayesian Optimization} \\
+  \midrule\endhead
+  Sample efficiency & low; selection pressure needs many evaluations (T5: 4$\times$ prior, best-ever hit rate = random search) & high; one global surrogate uses every observation (B3: first hit after 11 vs.\ 21 distinct trainings) \\
+  Noise & fragile: roulette selects on noise, and the non-elitist age-based selection can lose the best (single-seed run, T10e) & explicit noise model, \emph{if configured}: the package default assumes noise-free data (B6) \\
+  Search space & any encoding, no smoothness assumption; categorical genes are natural & needs a kernel; categorical/integer support is ``experimental''; assumes $f$ smooth in $\log_2 B$ \\
+  Parallelism & natural: a generation is a batch of $\lambda$ trainings & sequential by design (batch BO needs extensions) \\
+  Overhead & negligible & GP fit $O(n^3)$: negligible at $n\le50$, limits long runs \\
+  Own hyperparameters & many ($N$, $L$, $\lambda$, $p_c$, $p_m$, windowing) & few ($\kappa$, noise model, initial design) \\
+  Failure mode & slow, but hard to mislead completely & a wrong surrogate (length scale, noise) gives confident wrong proposals (B2) \\
+  \bottomrule
+\end{xltabular}}
+
+\textbf{Given three more months.} The common thread: we would replace single runs by distributions, and replace the fixed protocol by tested choices.
+\begin{itemize}
+  \item \textbf{Repeat both optimizers 30$\times$ on the real objective} (about 30\,GPU-h each) and report the distribution of the pick's regret against an exhaustive ground truth: all 582 reachable $B$ per activation with 10 seeds. Today one run per method is compared with a 21-cell grid.
+  \item \textbf{Validate the split, not only the search.} Nested 5-fold cross-validation instead of one 80/20 split, and a check whether the val ranking of configurations predicts the test ranking. Several configurations differ by less than the noise, so the ranking itself is uncertain.
+  \item \textbf{GA:} on the real objective, sweep $N$, $L$, $p_c$, $p_m$ and $\varepsilon$; compare elitism, tournament selection and Gray coding (Hamming cliffs); add adaptive re-evaluation (more seeds only for promising individuals, ``racing'') instead of a fixed 3 seeds.
+  \item \textbf{BO:} compare EI, PI and Thompson sampling; separate length scales per dimension and a proper categorical kernel; cost-aware acquisition (sigmoid runs take about 3$\times$ longer); multi-fidelity BO/Hyperband that stops bad configurations early; batch BO to use several GPUs.
+  \item \textbf{Generality:} tune the learning rate jointly with $B$ (they interact; $\eta$ was fixed here), use a deeper network and other datasets (all 62 FEMNIST classes, MNIST). Then check whether ``ReLU with small batches'' and ``BO $>$ GA at equal budget'' survive.
+\end{itemize}

@@ -1,0 +1,38 @@
+\section{Setup, Data and the Shared Objective}
+\label{sec:setup}
+
+\textbf{How to run.} Run \texttt{uv sync} and put \texttt{train\_data.npy}/\texttt{test\_data.npy} into \texttt{data/}. Then \emph{Run All} in the two notebooks, in this order: \texttt{1\_genetic\_algorithm.ipynb} (Part~1) and \texttt{2\_bayesian\_optimization.ipynb} (Part~2).
+\begin{itemize}
+  \item Every training run is cached in \texttt{checkpoints/}, keyed by a hash of the training code, the protocol and the data split. With the cache, each notebook runs in a few minutes; from scratch it takes about 1\,h on a GTX~1650.
+  \item Every validation test is a cell triple in the notebook: \emph{What / Prediction / Pass criterion}, then code printing \texttt{[PASS]}/\texttt{[FAIL]} with the measured numbers, then a \emph{Result}.
+  \item The tables below give one line per test. Pseudo-code is in the README.
+\end{itemize}
+
+\textbf{Data.} The provided files are the 62-class FEMNIST files of assignment~3. We pool the 100 clients and \textbf{keep the digits only}: 9{,}517 training and 1{,}049 test images. The training images are split 80/20, stratified by class, into 7{,}614 train and 1{,}903 validation images. The test set sits behind an access counter.
+
+\textbf{Model and training.}
+\begin{itemize}
+  \item MLP 784\,$\to$\,128\,$\to$\,$a$\,$\to$\,10. With one hidden layer, ``the activation of the hidden layer'' is unambiguous.
+  \item Plain mini-batch SGD with a fixed learning rate $\eta=0.3$. It is not tuned, because only $B$ and $a$ may vary; it was chosen once, in a 27-run pilot over $\eta\in\{0.05,0.1,0.3\}$.
+  \item The last, smaller batch of an epoch is kept.
+\end{itemize}
+
+\textbf{Objective (the black box for both the GA and BO).} $f(B,a)$ is the best validation macro-F1 reached during training, i.e.\ at convergence, averaged over 3 training seeds.
+\begin{itemize}
+  \item The validation F1 is evaluated every 500 SGD updates. Training stops after 10 evaluations without improvement, with a cap of 60k updates.
+  \item \textbf{Convergence is counted in updates, not epochs.} One epoch is 476 updates for $B=16$ but only 8 for $B=1024$. An epoch-based patience stopped ReLU with $B=1024$ at F1 0.907 although it converges to 0.958, and would have made small batches look better merely because they get more updates.
+  \item Seeds are derived from $(B,a)$, which makes $f$ deterministic. Why 3 seeds are needed is explained in \S\ref{sec:ga} (T9).
+\end{itemize}
+
+\textbf{Ground truth.} A brute-force grid of 3 activations $\times$ 7 batch sizes ($2^4,\dots,2^{10}$) $\times$ 3 seeds, 63 runs in total (Figure~\ref{fig:grid}), serves as the reference for both search methods.
+\begin{itemize}
+  \item ReLU is best at every $B$, and best of all with small batches (16--32).
+  \item The whole landscape spans only 0.012 F1, while the noise SD of $f$ is 0.0015. This flatness shapes both parts of the assignment.
+\end{itemize}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.86\textwidth]{p1_grid}
+  \caption{\textbf{Left:} ground-truth landscape (mean of 3 seeds, with a band of $\pm1$ SD of $f$). \textbf{Right:} validation F1 vs.\ SGD updates. Sigmoid needs about 3$\times$ more updates than ReLU, and $B$ barely changes the number of \emph{updates} needed.}
+  \label{fig:grid}
+\end{figure}
